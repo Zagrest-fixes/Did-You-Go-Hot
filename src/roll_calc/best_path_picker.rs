@@ -4,7 +4,7 @@ use smallvec::SmallVec;
 
 use crate::{
     hole_info::Mass,
-    roll_calc::{HoleState, RollStep, ShipState},
+    roll_calc::{HoleState, RollStep, ships::ShipState},
 };
 
 const EFFICIENT_NUM_EQUAL_OR_POTENTIALLY_BETTER: usize = 2;

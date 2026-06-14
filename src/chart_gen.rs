@@ -1,7 +1,5 @@
 use petgraph::{
-    graph::{self, NodeIndex},
-    prelude::StableDiGraph,
-    stable_graph::EdgeReference,
+    graph::NodeIndex, prelude::StableDiGraph, stable_graph::EdgeReference,
     visit::IntoEdgeReferences,
 };
 use std::collections::HashMap;
@@ -10,7 +8,10 @@ use std::fmt::Write;
 use crate::{
     hole_info::Mass,
     hole_plan_tester::order_out_then_in_then_largeest,
-    roll_calc::{Direction, Ship, ShipState},
+    roll_calc::{
+        Direction,
+        ships::{Ship, ShipState},
+    },
 };
 use petgraph::algo::toposort;
 use petgraph::visit::EdgeRef;

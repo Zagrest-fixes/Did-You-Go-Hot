@@ -9,13 +9,9 @@ use serde::Serialize;
 use sysinfo::System; // Added sysinfo import
 
 use crate::{
-    best_path_picker::{Priorities, Qualities, Quality},
     chart_gen::{PassDecision, PeakedOptions, RollingChart, actions_to_text},
     hole_info::{HoleInfo, Mass},
-    roll_calc::{
-        AvailabileShips, HoleState, PolorizationGuide, RollState, RollersUsed, Ship,
-        get_best_roll_chart,
-    },
+    roll_calc::{HoleState, PolorizationGuide, Priorities, Qualities, Quality, RollState, get_best_roll_chart, ships::{AvailabileShips, RollersUsed, Ship}},
 };
 
 const GB: f64 = 1_073_741_824.0;
@@ -542,8 +538,11 @@ impl RollApp {
                         // Quality Priority Form
                         ui.heading("Quality Priority");
                         ui.label(
-                            eframe::egui::RichText::new("Order from highest (1) to lowest (3):")
-                                .weak(),
+                            eframe::egui::RichText::new(format!(
+                                "Order from highest (1) to lowest ({}):",
+                                self.quality_priority.len()
+                            ))
+                            .weak(),
                         );
 
                         let mut swap_indices = None;

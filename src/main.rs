@@ -1,19 +1,8 @@
 #![feature(portable_simd)]
 #![feature(int_roundings)]
 
-use std::{fs::File, io::Write};
+use crate::ui::run_app;
 
-use eframe::egui::Ui;
-
-use crate::{
-    best_path_picker::{Priorities, Quality},
-    hole_info::HoleInfo,
-    hole_plan_tester::test_calced_roll_plans,
-    roll_calc::{AvailabileShips, HoleState, RollState, RollersUsed, Ship, get_best_roll_chart},
-    ui::run_app,
-};
-
-mod best_path_picker;
 mod chart_gen;
 mod hole_info;
 mod hole_plan_tester;
@@ -24,7 +13,6 @@ fn main() {
     // test_calced_roll_plans();
 
     run_app();
-
 
     // let available_rollers = [
     //     AvailabileShips {

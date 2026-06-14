@@ -4,13 +4,9 @@ use rand::RngExt;
 use rustc_hash::FxHashMap;
 
 use crate::{
-    best_path_picker::{Priorities, Quality},
     chart_gen::{ConnectionPass, EdgeData, PassDecision, RollingChart},
     hole_info::{HoleInfo, Mass},
-    roll_calc::{
-        AvailabileShips, Direction, HoleState, PolorizationGuide, RollState, RollersUsed, Ship,
-        get_best_roll_chart,
-    },
+    roll_calc::{Direction, HoleState, PolorizationGuide, Priorities, Quality, RollState, get_best_roll_chart, ships::{AvailabileShips, RollersUsed, Ship}},
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -109,7 +105,7 @@ pub fn test_calced_roll_plans() {
             &priorities,
             num_bytes,
             PolorizationGuide::UpTo(0),
-            0
+            0,
         )
         .remove(0)
         .unwrap();

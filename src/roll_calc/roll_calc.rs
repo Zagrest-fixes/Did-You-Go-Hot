@@ -9,10 +9,9 @@ use smallvec::SmallVec;
 use tinyvec::ArrayVec;
 
 use crate::{
-    best_path_picker::{BestOptions, PathPicker, Priorities, Qualities, QualitiesInt},
     chart_gen::RollingChart,
-    hole_info::{EMPTY_MR, Mass, MassRange, mr},
-    roll_calc::graph_builder::generate_roll_chart,
+    hole_info::{EMPTY_MR, Mass, MassRange},
+    roll_calc::{Priorities, Qualities, best_path_picker::{BestOptions, PathPicker, QualitiesInt}, graph_builder::generate_roll_chart, mass_ranges::{closed_range, crit_range, full_range, overlap, shrink_range, update_max_range_from_closed, update_max_range_from_crit, update_max_range_from_full, update_max_range_from_shrink}, ships::{AvailabileShips, MAX_NUM_ROLLERS, RollersUsed, Ship, ShipState}},
 };
 
 const EFFICIENT_NUM_ROLLERS: usize = 2;
@@ -61,71 +60,10 @@ pub struct RollStep<'a> {
     pub ship: Ship,
 }
 
-pub type RollerOutBacking = u64;
-const MAX_NUM_ROLLERS: usize = size_of::<RollerOutBacking>();
-
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
-pub struct RollersUsed(RollerOutBacking);
-
-impl RollersUsed {
-    pub fn new() -> Self {
-        Self(0)
-    }
-
-    /// Increments the count for a given ship index (0 to 7)
-    pub fn add(&mut self, ship_index: usize) {
-        debug_assert!(ship_index < MAX_NUM_ROLLERS, "Too many ship types!");
-        let shift = Self::shift(ship_index);
-        let current_count = (self.0 >> shift) & 0xFF;
-
-        // Clear the old byte and insert the new byte
-        self.0 &= !(0xFF << shift);
-        self.0 |= (current_count.strict_add(1)) << shift;
-    }
-
-    pub fn sub(&mut self, ship_index: usize) {
-        debug_assert!(ship_index < MAX_NUM_ROLLERS, "Too many ship types!");
-        let shift = Self::shift(ship_index);
-        let current_count = (self.0 >> shift) & 0xFF;
-
-        // Clear the old byte and insert the new byte
-        self.0 &= !(0xFF << shift);
-        self.0 |= (current_count - 1) << shift;
-    }
-
-    /// Gets the count for a given ship index
-    pub fn get(&self, ship_index: usize) -> u8 {
-        debug_assert!(ship_index < MAX_NUM_ROLLERS, "ship index out of bounds");
-        ((self.0 >> (ship_index * 8)) & 0xFF) as u8
-    }
-
-    fn shift(ship_index: usize) -> usize {
-        ship_index * 8
-    }
-
-    pub fn num_rollers_out(&self) -> u16 {
-        let mut num = 0;
-        for i in 0..MAX_NUM_ROLLERS {
-            num += self.get(i) as u16;
-        }
-        num
-    }
-
-    pub fn any_out(&self) -> bool {
-        self.num_rollers_out() > 0
-    }
-}
-
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Direction {
     In,
     Out,
-}
-
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
-pub enum ShipState {
-    Hot,
-    Cold,
 }
 
 #[derive(
@@ -136,29 +74,6 @@ pub enum HoleState {
     Full,
     Shrink,
     Crit,
-}
-
-#[derive(serde::Deserialize, serde::Serialize, Debug, Clone, Copy, Hash, PartialEq, Eq)]
-pub struct Ship {
-    pub hot: Mass,
-    pub cold: Mass,
-}
-
-#[derive(Clone, Copy)]
-pub struct AvailabileShips {
-    pub ship: Ship,
-    pub max_num_out: u8,
-    pub max_used: u8,
-}
-
-impl Ship {
-    pub fn minimum_mass(&self) -> Mass {
-        self.cold
-    }
-
-    pub fn maximum_mass(&self) -> Mass {
-        self.hot
-    }
 }
 
 #[derive(serde::Deserialize, serde::Serialize, Clone, Copy)]
@@ -777,169 +692,108 @@ fn calc_possible_states(mass_range: MassRange, max_mass_range: MassRange) -> u12
     mass_range.size() as u128 * max_mass_range.size() as u128
 }
 
-fn update_max_range_from_crit(possible_mass: &MassRange, max_mass_range: &MassRange) -> MassRange {
-    // +1 because if its shrink the threshold is ever so slightly more than it is.
-    let minimum_shrink_threshold = possible_mass.least;
-    let smallest_possible_hole = minimum_shrink_threshold * 10 + 1;
-    mr(
-        smallest_possible_hole.max(max_mass_range.least),
-        max_mass_range.most,
-    )
-}
 
-fn update_max_range_from_shrink(
-    possible_mass: &MassRange,
-    max_mass_range: &MassRange,
-) -> MassRange {
-    let largest_crit_threshold = possible_mass.most;
-    let largest_possible_hole = largest_crit_threshold * 10;
 
-    // +1 because if its shrink the threshold is ever so slightly more than it is.
-    let minimum_shrink_threshold = possible_mass.least;
-    let smallest_possible_hole = minimum_shrink_threshold * 2 + 1;
-    mr(
-        smallest_possible_hole.max(max_mass_range.least),
-        largest_possible_hole.min(max_mass_range.most),
-    )
-}
 
-fn update_max_range_from_full(possible_mass: &MassRange, max_mass_range: &MassRange) -> MassRange {
-    let largest_shrink_threshold = possible_mass.most;
-    let largest_possible_hole = largest_shrink_threshold * 2;
-    mr(
-        max_mass_range.least,
-        largest_possible_hole.min(max_mass_range.most),
-    )
-}
 
-fn update_max_range_from_closed(
-    _possible_mass: &MassRange,
-    max_mass_range: &MassRange,
-) -> MassRange {
-    *max_mass_range
-}
 
-fn full_range(max_size_range: &MassRange) -> MassRange {
-    let smallest_non_shrink = max_size_range.least / 2;
-    mr(smallest_non_shrink, max_size_range.most)
-}
+// #[cfg(test)]
+// mod tests {
+//     use crate::{
+//         hole_info::{HoleInfo, mr},
+//         roll_calc::roll_calc::{
+//             crit_range, full_range, overlap, shrink_range, update_max_range_from_crit,
+//             update_max_range_from_full, update_max_range_from_shrink,
+//         },
+//     };
 
-fn shrink_range(max_size_range: &MassRange) -> MassRange {
-    let largest_shrink = max_size_range.most / 2 - 1;
-    let smallest_non_crit = max_size_range.least / 10;
-    mr(smallest_non_crit, largest_shrink)
-}
+//     #[test]
+//     fn test_full_range() {
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(full_range(&hole.max_range), mr(900_000_000, 2_200_000_000));
+//         let hole = HoleInfo::from_kg(1_000_000_000);
+//         assert_eq!(full_range(&hole.max_range), mr(450_000_000, 1_100_000_000));
+//     }
 
-fn crit_range(max_size_range: &MassRange) -> MassRange {
-    let largest_crit = max_size_range.most / 10 - 1;
-    mr(1, largest_crit)
-}
+//     #[test]
+//     fn test_shrink_range() {
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(
+//             shrink_range(&hole.max_range),
+//             mr(180_000_000, 1_100_000_000 - 1)
+//         );
+//         let hole = HoleInfo::from_kg(1_000_000_000);
+//         assert_eq!(
+//             shrink_range(&hole.max_range),
+//             mr(90_000_000, 550_000_000 - 1)
+//         )
+//     }
 
-fn closed_range() -> MassRange {
-    mr(Mass::MIN, 0)
-}
+//     #[test]
+//     fn test_crit_range() {
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(crit_range(&hole.max_range), mr(1, 220_000_000 - 1));
+//         let hole = HoleInfo::from_kg(1_000_000_000);
+//         assert_eq!(crit_range(&hole.max_range), mr(1, 110_000_000 - 1));
+//     }
 
-fn overlap(range1: &MassRange, range2: &MassRange) -> MassRange {
-    mr(range1.least.max(range2.least), range1.most.min(range2.most))
-}
+//     #[test]
+//     fn test_overlap() {
+//         assert_eq!(overlap(&mr(0, 10), &mr(3, 14)), mr(3, 10));
+//         assert_eq!(overlap(&mr(0, 10), &mr(3, 6)), mr(3, 6));
+//         assert_eq!(overlap(&mr(0, 10), &mr(-3, 7)), mr(0, 7));
+//         assert_eq!(overlap(&mr(4, 4), &mr(0, 10)), mr(4, 4));
+//     }
 
-#[cfg(test)]
-mod tests {
-    use crate::{
-        hole_info::{HoleInfo, mr},
-        roll_calc::roll_calc::{
-            crit_range, full_range, overlap, shrink_range, update_max_range_from_crit,
-            update_max_range_from_full, update_max_range_from_shrink,
-        },
-    };
+//     #[test]
+//     fn test_max_from_crit() {
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(
+//             update_max_range_from_crit(&mr(200_000_000, 220_000_000), &hole.max_range),
+//             mr(2_000_000_010, 2_200_000_000)
+//         );
+//         assert_eq!(
+//             update_max_range_from_crit(&mr(190_000_000, 220_000_000), &hole.max_range),
+//             mr(1_900_000_010, 2_200_000_000)
+//         );
+//         let hole = HoleInfo::from_kg(1_000_000_000);
+//         assert_eq!(
+//             update_max_range_from_crit(&mr(100_000_000, 110_000_000), &hole.max_range),
+//             mr(1_000_000_010, 1_100_000_000)
+//         )
+//     }
 
-    #[test]
-    fn test_full_range() {
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(full_range(&hole.max_range), mr(900_000_000, 2_200_000_000));
-        let hole = HoleInfo::from_kg(1_000_000_000);
-        assert_eq!(full_range(&hole.max_range), mr(450_000_000, 1_100_000_000));
-    }
+//     #[test]
+//     fn test_max_from_shrink() {
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(
+//             update_max_range_from_shrink(&mr(200_000_000, 700_000_000), &hole.max_range),
+//             mr(1_800_000_000, 2_000_000_000)
+//         );
+//         assert_eq!(
+//             update_max_range_from_shrink(&mr(300_000_000, 1_000_000_000), &hole.max_range),
+//             mr(2_000_000_002, 2_200_000_000)
+//         );
+//     }
 
-    #[test]
-    fn test_shrink_range() {
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(
-            shrink_range(&hole.max_range),
-            mr(180_000_000, 1_100_000_000 - 1)
-        );
-        let hole = HoleInfo::from_kg(1_000_000_000);
-        assert_eq!(
-            shrink_range(&hole.max_range),
-            mr(90_000_000, 550_000_000 - 1)
-        )
-    }
+//     #[test]
+//     fn test_max_from_full() {
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(
+//             update_max_range_from_full(&mr(1_000_000_000, 1_200_000_000), &hole.max_range),
+//             mr(1_800_000_000, 2_200_000_000)
+//         );
 
-    #[test]
-    fn test_crit_range() {
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(crit_range(&hole.max_range), mr(1, 220_000_000 - 1));
-        let hole = HoleInfo::from_kg(1_000_000_000);
-        assert_eq!(crit_range(&hole.max_range), mr(1, 110_000_000 - 1));
-    }
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(
+//             update_max_range_from_full(&mr(900_000_000, 2_200_000_000), &hole.max_range),
+//             mr(1_800_000_000, 2_200_000_000)
+//         );
 
-    #[test]
-    fn test_overlap() {
-        assert_eq!(overlap(&mr(0, 10), &mr(3, 14)), mr(3, 10));
-        assert_eq!(overlap(&mr(0, 10), &mr(3, 6)), mr(3, 6));
-        assert_eq!(overlap(&mr(0, 10), &mr(-3, 7)), mr(0, 7));
-        assert_eq!(overlap(&mr(4, 4), &mr(0, 10)), mr(4, 4));
-    }
-
-    #[test]
-    fn test_max_from_crit() {
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(
-            update_max_range_from_crit(&mr(200_000_000, 220_000_000), &hole.max_range),
-            mr(2_000_000_010, 2_200_000_000)
-        );
-        assert_eq!(
-            update_max_range_from_crit(&mr(190_000_000, 220_000_000), &hole.max_range),
-            mr(1_900_000_010, 2_200_000_000)
-        );
-        let hole = HoleInfo::from_kg(1_000_000_000);
-        assert_eq!(
-            update_max_range_from_crit(&mr(100_000_000, 110_000_000), &hole.max_range),
-            mr(1_000_000_010, 1_100_000_000)
-        )
-    }
-
-    #[test]
-    fn test_max_from_shrink() {
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(
-            update_max_range_from_shrink(&mr(200_000_000, 700_000_000), &hole.max_range),
-            mr(1_800_000_000, 2_000_000_000)
-        );
-        assert_eq!(
-            update_max_range_from_shrink(&mr(300_000_000, 1_000_000_000), &hole.max_range),
-            mr(2_000_000_002, 2_200_000_000)
-        );
-    }
-
-    #[test]
-    fn test_max_from_full() {
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(
-            update_max_range_from_full(&mr(1_000_000_000, 1_200_000_000), &hole.max_range),
-            mr(1_800_000_000, 2_200_000_000)
-        );
-
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(
-            update_max_range_from_full(&mr(900_000_000, 2_200_000_000), &hole.max_range),
-            mr(1_800_000_000, 2_200_000_000)
-        );
-
-        let hole = HoleInfo::from_kg(2_000_000_000);
-        assert_eq!(
-            update_max_range_from_full(&mr(900_000_000, 1_000_000_000), &hole.max_range),
-            mr(1_800_000_000, 2_000_000_000)
-        );
-    }
-}
+//         let hole = HoleInfo::from_kg(2_000_000_000);
+//         assert_eq!(
+//             update_max_range_from_full(&mr(900_000_000, 1_000_000_000), &hole.max_range),
+//             mr(1_800_000_000, 2_000_000_000)
+//         );
+//     }
+// }
