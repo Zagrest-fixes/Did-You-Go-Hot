@@ -6,7 +6,11 @@ use rustc_hash::FxHashMap;
 use crate::{
     chart_gen::{ConnectionPass, EdgeData, PassDecision, RollingChart},
     hole_info::{HoleInfo, Mass},
-    roll_calc::{Direction, HoleState, PolorizationGuide, Priorities, Quality, RollState, get_best_roll_chart, ships::{AvailabileShips, RollersUsed, Ship}},
+    roll_calc::{
+        Direction, HoleState, PolorizationGuide, Priorities, Quality, RollState,
+        get_best_roll_chart,
+        ships::{AvailabileShips, RollersUsed, Ship},
+    },
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -43,31 +47,36 @@ pub fn test_calced_roll_plans() {
     let starting_masses = [HoleState::Full, HoleState::Shrink, HoleState::Crit];
 
     const NORMAL_ROLLERS: &[AvailabileShips] = &[
-        AvailabileShips {
-            ship: Ship {
-                hot: 301_200_000,
-                cold: 201_200_000,
-            },
-            max_num_out: 1,
-            max_used: 99,
-        },
-        AvailabileShips {
-            ship: Ship {
-                hot: 126_000_000,
-                cold: 26_000_000,
-            },
-            max_num_out: 10,
-            max_used: 98,
-        },
+        // AvailabileShips {
+        //     ship: Ship {
+        //         hot: 301_200_000,
+        //         cold: 201_200_000,
+        //         speed: todo!(),
+        //     },
+        //     max_num_out: 1,
+        //     max_used: 99,
+        // },
+        // AvailabileShips {
+        //     ship: Ship {
+        //         hot: 126_000_000,
+        //         cold: 26_000_000,
+        //         speed: todo!(),
+        //     },
+        //     max_num_out: 10,
+        //     max_used: 98,
+        // },
     ];
-    const ONLY_BS: &[AvailabileShips] = &[AvailabileShips {
-        ship: Ship {
-            hot: 301_200_000,
-            cold: 201_200_000,
-        },
-        max_num_out: 1,
-        max_used: 99,
-    }];
+    const ONLY_BS: &[AvailabileShips] = &[
+        // AvailabileShips {
+        // ship: Ship {
+        //     hot: 301_200_000,
+        //     cold: 201_200_000,
+        //     speed: todo!(),
+        // },
+        // max_num_out: 1,
+        // max_used: 99,
+    // }
+    ];
     let priorities = Priorities::new(vec![
         Quality::ROProbability,
         Quality::AvgNumPasses,

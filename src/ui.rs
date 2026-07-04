@@ -1,20 +1,28 @@
-use std::{array, fmt::Display, io::Write, mem};
-
+use arboard::Clipboard;
 use base64::engine::general_purpose::URL_SAFE;
 use eframe::egui::{
     CentralPanel, Color32, ComboBox, DragValue, Grid, Layout, Panel, ScrollArea, Spinner, TextEdit,
 };
 use flate2::{Compression, write::ZlibEncoder};
-use serde::Serialize;
+use reqwest::blocking::Response;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{array, fmt::Display, io::Write, mem};
 use sysinfo::System; // Added sysinfo import
 
 use crate::{
     chart_gen::{PassDecision, PeakedOptions, RollingChart, actions_to_text},
     hole_info::{HoleInfo, Mass},
-    roll_calc::{HoleState, PolorizationGuide, Priorities, Qualities, Quality, RollState, get_best_roll_chart, ships::{AvailabileShips, RollersUsed, Ship}},
+    roll_calc::{
+        HoleState, PolorizationGuide, Priorities, Qualities, Quality, RollState,
+        get_best_roll_chart,
+        ships::{AvailabileShips, RollersUsed, Ship},
+    },
 };
 
 const GB: f64 = 1_073_741_824.0;
+
+const KG_IN_TONS: f64 = 1000.0;
 
 pub fn run_app() {
     eframe::run_native(
@@ -137,6 +145,8 @@ struct RollApp {
     adding_cold: String,
     #[serde(skip)]
     adding_name: String,
+    #[serde(skip)]
+    adding_speed: String,
 
     #[serde(skip)]
     error: String,
@@ -144,6 +154,9 @@ struct RollApp {
     // Thread handle returning the calculation result.
     #[serde(skip)]
     calculation_handle: Option<std::thread::JoinHandle<Vec<Option<(RollingChart, Qualities)>>>>,
+
+    #[serde(skip)]
+    clipboard: Option<Clipboard>,
 }
 
 impl Default for RollApp {
@@ -161,6 +174,14 @@ impl Default for RollApp {
             quarter_mem_gb.to_string()
         } else {
             "4".to_string() // Fallback to 4GB
+        };
+
+        let clipboard = match Clipboard::new() {
+            Err(e) => {
+                println!("Failed to get clipboard {e}");
+                None
+            }
+            Ok(clipboard) => Some(clipboard),
         };
 
         Self {
@@ -181,8 +202,10 @@ impl Default for RollApp {
             adding_hot: String::new(),
             adding_cold: String::new(),
             adding_name: String::new(),
+            adding_speed: String::new(),
             error: String::new(),
             calculation_handle: None,
+            clipboard,
         }
     }
 }
@@ -246,25 +269,23 @@ impl RollApp {
         let parsed_min_mass_passed = if self.advanced_min_mass.is_empty() {
             None
         } else {
-            match entered_tons_to_mass(&self.advanced_min_mass) {
-                Ok(mass) => Some(mass),
-                Err(_) => {
-                    self.error = "Advanced Min Mass Passed must be a valid number.".to_string();
-                    return;
-                }
+            let mass = entered_tons_to_mass(&self.advanced_min_mass);
+            if mass.is_none() {
+                self.error = "Advanced Min Mass Passed must be a valid number.".to_string();
+                return;
             }
+            mass
         };
 
         let parsed_max_mass_passed = if self.advanced_max_mass.is_empty() {
             None
         } else {
-            match entered_tons_to_mass(&self.advanced_max_mass) {
-                Ok(mass) => Some(mass),
-                Err(_) => {
-                    self.error = "Advanced Max Mass Passed must be a valid number.".to_string();
-                    return;
-                }
+            let mass = entered_tons_to_mass(&self.advanced_min_mass);
+            if mass.is_none() {
+                self.error = "Advanced Max Mass Passed must be a valid number.".to_string();
+                return;
             }
+            mass
         };
 
         let hole = hole_size.hole_info();
@@ -596,6 +617,13 @@ impl RollApp {
                                         .hint_text("e.g. 100000"),
                                 );
                                 ui.end_row();
+
+                                ui.label("Re-approach Speed m/s:");
+                                ui.add(
+                                    TextEdit::singleline(&mut self.adding_speed)
+                                        .hint_text("e.g. 150"),
+                                );
+                                ui.end_row();
                             });
 
                         ui.add_space(4.0);
@@ -605,12 +633,13 @@ impl RollApp {
                             } else {
                                 let hot_res = entered_tons_to_mass(&self.adding_hot);
                                 let cold_res = entered_tons_to_mass(&self.adding_cold);
+                                let speed_res = entered_speed_to_mps(&self.adding_speed);
 
-                                match (hot_res, cold_res) {
-                                    (Ok(hot), Ok(cold)) if hot > 0 && cold > 0 => {
+                                match (hot_res, cold_res, speed_res) {
+                                    (Some(hot), Some(cold), Some(speed)) if hot > 0 && cold > 0 && speed > 0. => {
                                         self.error.clear();
                                         self.ships.push(ProvidedShip {
-                                            ship: Ship { hot, cold },
+                                            ship: Ship { hot, cold, speed },
                                             name: self.adding_name.clone(),
                                             enabled: true,
                                             number_available: 1, // Start with 1 available
@@ -621,15 +650,73 @@ impl RollApp {
                                         self.adding_name.clear();
                                         self.adding_hot.clear();
                                         self.adding_cold.clear();
+                                        self.adding_speed.clear();
                                     }
                                     _ => {
                                         self.error =
-                                            "Mass inputs must be valid numbers greater than 0."
+                                            "Mass inputs and speed must be valid numbers greater than 0."
                                                 .to_string();
                                     }
                                 }
                             }
                         }
+
+                        ui.add_enabled_ui(self.clipboard.is_some(), |ui| {
+                            if ui.button("Import From Clipboard").clicked() {
+                                let clipboard = self.clipboard.as_mut().unwrap();
+                                match clipboard.get_text() {
+                                    Ok(text) => {
+                                        let client = reqwest::blocking::Client::new();
+                                        const TRIFF_FITTING_API_URL: &str =
+                                            "https://www.triff.tools/api/fitting/rolling-stats";
+                                        #[derive(Serialize)]
+                                        struct RequestBody {
+                                            eft: String,
+                                        }
+                                        let json =
+                                            serde_json::to_string(&RequestBody { eft: text })
+                                                .unwrap();
+                                        println!("{json:?}");
+                                        let res = client
+                                            .post(TRIFF_FITTING_API_URL)
+                                            .body(json)
+                                            .header("accept", "application/json")
+                                            .header("content-type", "application/json")
+                                            .send();
+                                        let fit_values = match get_res_json(res) {
+                                            Err(e) => {
+                                                println!("error");
+                                                self.error = e;
+                                                return;
+                                            }
+                                            Ok(res_json) => res_json,
+                                        };
+                                        let ParsedSummary {
+                                            mass:
+                                                ParsedMasses {
+                                                    coldKg: cold,
+                                                    bestPropKg: hot,
+                                                    ..
+                                                },
+                                            ship: ParsedShip { fitName: name },
+                                            movement: ParsedMovement {
+                                                bestPropMaxVelocityMs: speed,
+                                                ..
+                                            },
+                                            ..
+                                        } = fit_values.summary;
+
+                                        self.adding_name = name;
+                                        self.adding_hot = format!("{}", hot / KG_IN_TONS);
+                                        self.adding_cold = format!("{}", cold / KG_IN_TONS);
+                                        self.adding_speed = format!("{}", (speed * 100.0).round() / 100.0);
+                                    }
+                                    Err(e) => {
+                                        self.error = e.to_string();
+                                    }
+                                }
+                            }
+                        });
 
                         ui.separator();
 
@@ -961,11 +1048,15 @@ fn next_options(chart: &RollingChart, path: &[PassDecision]) -> CachedNextOption
     }
 }
 
-fn entered_tons_to_mass(value: &str) -> Result<Mass, ()> {
+fn entered_tons_to_mass(value: &str) -> Option<Mass> {
     value
         .parse::<f64>()
-        .map(|v| (v * 1000.0).round() as Mass)
-        .map_err(|_| ())
+        .map(|v| Some((v * 1000.0).round() as Mass))
+        .unwrap_or_default()
+}
+
+fn entered_speed_to_mps(speed: &str) -> Option<f64> {
+    speed.parse::<f64>().map(|x| Some(x)).unwrap_or_default()
 }
 
 fn format_probability(prob: f64) -> String {
@@ -1017,4 +1108,59 @@ fn filter_plans(
     }
 
     valid
+}
+
+#[derive(Deserialize, Debug)]
+struct ParsedFitValues {
+    ok: bool,
+    summary: ParsedSummary,
+}
+
+#[derive(Deserialize, Debug)]
+struct ParsedSummary {
+    mass: ParsedMasses,
+    movement: ParsedMovement,
+    ship: ParsedShip,
+}
+
+#[derive(Deserialize, Debug)]
+struct ParsedMasses {
+    coldKg: f64,
+    bestPropKg: f64,
+    zeroPointKg: Option<f64>,
+}
+
+#[derive(Deserialize, Debug)]
+struct ParsedMovement {
+    coldMaxVelocityMs: f64,
+    bestPropMaxVelocityMs: f64,
+}
+
+#[derive(Deserialize, Debug)]
+struct ParsedShip {
+    fitName: String,
+}
+
+fn get_res_json(res: reqwest::Result<Response>) -> Result<ParsedFitValues, String> {
+    match res {
+        Err(e) => Err(format!("{:?}", e)),
+        Ok(res) => {
+            if res.status().as_u16() == 429 {
+                return Err("Rate limited try again later".to_string());
+            }
+            match res.error_for_status() {
+                Err(e) => Err(format!("{:?}", e)),
+                Ok(res) => match res.text() {
+                    Err(e) => Err(format!("{:?}", e)),
+                    Ok(text) => {
+                        // dbg!(serde_json::from_str::<Value>(&text));
+                        match serde_json::from_str(&text) {
+                            Err(e) => Err(format!("{:?}", e)),
+                            Ok(json) => Ok(json),
+                        }
+                    }
+                },
+            }
+        }
+    }
 }

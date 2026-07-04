@@ -1,10 +1,22 @@
 use crate::hole_info::Mass;
+use std::hash::{Hash, Hasher};
 
-#[derive(serde::Deserialize, serde::Serialize, Debug, Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(serde::Deserialize, serde::Serialize, Debug, Clone, Copy, PartialEq)]
 pub struct Ship {
     pub hot: Mass,
     pub cold: Mass,
+    pub speed: f64,
 }
+
+impl Hash for Ship {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.hot.hash(state);
+        self.cold.hash(state);
+        self.speed.to_bits().hash(state);
+    }
+}
+
+impl Eq for Ship {}
 
 #[derive(Clone, Copy)]
 pub struct AvailabileShips {
@@ -22,7 +34,6 @@ impl Ship {
         self.hot
     }
 }
-
 
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
 pub enum ShipState {

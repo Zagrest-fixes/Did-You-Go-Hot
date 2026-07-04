@@ -4,12 +4,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 base64 = "0.22.1"
 bumpalo = "3.20.2"
 eframe = { version = "0.34.1", features = ["persistence"] }
 flate2 = "1.1.9"
 petgraph = "0.8.3"
 rand = "0.10.1"
+reqwest = { version = "0.13.4", features = ["blocking"] }
 rustc-hash = "2.1.2"
 serde = "1.0.228"
 serde_json = "1.0.149"
@@ -18,5 +20,16 @@ sysinfo = "0.39.2"
 tinyvec = "1.11.0"
 webbrowser = "1.2.1"
 
+[[bin]]
+name = "main"
+path = "src/main.rs"
+
+[[bin]]
+name = "profile"
+path = "src/profile_main.rs"
+
 [profile.release]
 debug = true
+
+[features]
+performance_stats = []

@@ -11,7 +11,17 @@ use tinyvec::ArrayVec;
 use crate::{
     chart_gen::RollingChart,
     hole_info::{EMPTY_MR, Mass, MassRange},
-    roll_calc::{Priorities, Qualities, best_path_picker::{BestOptions, PathPicker, QualitiesInt}, graph_builder::generate_roll_chart, mass_ranges::{closed_range, crit_range, full_range, overlap, shrink_range, update_max_range_from_closed, update_max_range_from_crit, update_max_range_from_full, update_max_range_from_shrink}, ships::{AvailabileShips, MAX_NUM_ROLLERS, RollersUsed, Ship, ShipState}},
+    roll_calc::{
+        Priorities, Qualities,
+        best_path_picker::{BestOptions, PathPicker, QualitiesInt},
+        graph_builder::generate_roll_chart,
+        mass_ranges::{
+            closed_range, crit_range, full_range, overlap, shrink_range,
+            update_max_range_from_closed, update_max_range_from_crit, update_max_range_from_full,
+            update_max_range_from_shrink,
+        },
+        ships::{AvailabileShips, MAX_NUM_ROLLERS, RollersUsed, Ship, ShipState},
+    },
 };
 
 const EFFICIENT_NUM_ROLLERS: usize = 2;
@@ -80,6 +90,21 @@ pub enum HoleState {
 pub enum PolorizationGuide {
     UpTo(u8),
     FirstPossiblePlusN(u8),
+}
+
+#[cfg(feature = "performance_stats")]
+#[derive(Debug)]
+struct Stats {
+    num_memoizations_used: u32,
+}
+
+#[cfg(feature = "performance_stats")]
+impl Stats {
+    pub fn new() -> Self {
+        Stats {
+            num_memoizations_used: 0,
+        }
+    }
 }
 
 pub fn get_best_roll_chart(
@@ -180,6 +205,9 @@ pub fn get_best_roll_chart_atempt(
     arena.set_allocation_limit(max_memory);
     let mut memoization = FxHashMap::default();
 
+    #[cfg(feature = "performance_stats")]
+    let mut stats = Stats::new();
+
     let max_single_jump_mass = available_rollers
         .iter()
         .map(|s| s.ship.maximum_mass()) // Assuming your ship has cold/hot mass properties
@@ -197,8 +225,12 @@ pub fn get_best_roll_chart_atempt(
         &mut memoization,
         &arena,
         &static_data,
+        #[cfg(feature = "performance_stats")]
+        &mut stats,
     )?);
     println!("Num explored states = {}", memoization.len());
+    #[cfg(feature = "performance_stats")]
+    println!("Stats: {stats:#?}");
 
     Some((generate_roll_chart(&plan), plan.qualities))
 }
@@ -211,11 +243,18 @@ fn get_best_roll_plan_rec<'a>(
     memoization: &mut Memoizer<'a>,
     arena: &'a Bump,
     static_data: &StaticData,
+    #[cfg(feature = "performance_stats")] stats: &mut Stats,
 ) -> Option<&'a RollPlan<'a>> {
     let base_max_num_out = state.rollers_out.num_rollers_out();
 
     // Fetch memoized best plan if it exists
-    if let Some(cached_plan) = get_best_from_memoization(&state, base_max_num_out, memoization) {
+    if let Some(cached_plan) = get_best_from_memoization(
+        &state,
+        base_max_num_out,
+        memoization,
+        #[cfg(feature = "performance_stats")]
+        stats,
+    ) {
         return cached_plan;
     }
 
@@ -332,6 +371,8 @@ fn get_best_roll_plan_rec<'a>(
             memoization,
             arena,
             static_data,
+            #[cfg(feature = "performance_stats")]
+            stats,
         );
     }
 
@@ -349,6 +390,8 @@ fn get_best_roll_plan_rec<'a>(
                 memoization,
                 arena,
                 static_data,
+                #[cfg(feature = "performance_stats")]
+                stats,
             );
         }
     }
@@ -397,9 +440,14 @@ fn get_best_from_memoization<'a>(
     state: &RollState,
     min_max_num_out: u16,
     memoization: &Memoizer<'a>,
+    #[cfg(feature = "performance_stats")] stats: &mut Stats,
 ) -> Option<Option<&'a RollPlan<'a>>> {
     if let Some(cached_plans_o) = memoization.get(state) {
         if let Some(cached_plans) = cached_plans_o {
+            #[cfg(feature = "performance_stats")]
+            {
+                stats.num_memoizations_used += 1;
+            }
             Some(Some(get_best_plan_from_cached(
                 min_max_num_out,
                 &cached_plans,
@@ -499,6 +547,7 @@ fn compute_and_prune_or_add_step<'a>(
     memoization: &mut Memoizer<'a>,
     arena: &'a Bump,
     static_data: &StaticData,
+    #[cfg(feature = "performance_stats")] stats: &mut Stats,
 ) {
     let path_state = RollState {
         remaining_mass: mass_range - pass.mass,
@@ -522,6 +571,8 @@ fn compute_and_prune_or_add_step<'a>(
         memoization,
         arena,
         static_data,
+        #[cfg(feature = "performance_stats")]
+        stats,
     );
 
     if let Some(next_plan) = next_plan_o {
@@ -691,109 +742,3 @@ fn geometric_probability(possibilities: u128, all_possibilities: u128) -> f64 {
 fn calc_possible_states(mass_range: MassRange, max_mass_range: MassRange) -> u128 {
     mass_range.size() as u128 * max_mass_range.size() as u128
 }
-
-
-
-
-
-
-// #[cfg(test)]
-// mod tests {
-//     use crate::{
-//         hole_info::{HoleInfo, mr},
-//         roll_calc::roll_calc::{
-//             crit_range, full_range, overlap, shrink_range, update_max_range_from_crit,
-//             update_max_range_from_full, update_max_range_from_shrink,
-//         },
-//     };
-
-//     #[test]
-//     fn test_full_range() {
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(full_range(&hole.max_range), mr(900_000_000, 2_200_000_000));
-//         let hole = HoleInfo::from_kg(1_000_000_000);
-//         assert_eq!(full_range(&hole.max_range), mr(450_000_000, 1_100_000_000));
-//     }
-
-//     #[test]
-//     fn test_shrink_range() {
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(
-//             shrink_range(&hole.max_range),
-//             mr(180_000_000, 1_100_000_000 - 1)
-//         );
-//         let hole = HoleInfo::from_kg(1_000_000_000);
-//         assert_eq!(
-//             shrink_range(&hole.max_range),
-//             mr(90_000_000, 550_000_000 - 1)
-//         )
-//     }
-
-//     #[test]
-//     fn test_crit_range() {
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(crit_range(&hole.max_range), mr(1, 220_000_000 - 1));
-//         let hole = HoleInfo::from_kg(1_000_000_000);
-//         assert_eq!(crit_range(&hole.max_range), mr(1, 110_000_000 - 1));
-//     }
-
-//     #[test]
-//     fn test_overlap() {
-//         assert_eq!(overlap(&mr(0, 10), &mr(3, 14)), mr(3, 10));
-//         assert_eq!(overlap(&mr(0, 10), &mr(3, 6)), mr(3, 6));
-//         assert_eq!(overlap(&mr(0, 10), &mr(-3, 7)), mr(0, 7));
-//         assert_eq!(overlap(&mr(4, 4), &mr(0, 10)), mr(4, 4));
-//     }
-
-//     #[test]
-//     fn test_max_from_crit() {
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(
-//             update_max_range_from_crit(&mr(200_000_000, 220_000_000), &hole.max_range),
-//             mr(2_000_000_010, 2_200_000_000)
-//         );
-//         assert_eq!(
-//             update_max_range_from_crit(&mr(190_000_000, 220_000_000), &hole.max_range),
-//             mr(1_900_000_010, 2_200_000_000)
-//         );
-//         let hole = HoleInfo::from_kg(1_000_000_000);
-//         assert_eq!(
-//             update_max_range_from_crit(&mr(100_000_000, 110_000_000), &hole.max_range),
-//             mr(1_000_000_010, 1_100_000_000)
-//         )
-//     }
-
-//     #[test]
-//     fn test_max_from_shrink() {
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(
-//             update_max_range_from_shrink(&mr(200_000_000, 700_000_000), &hole.max_range),
-//             mr(1_800_000_000, 2_000_000_000)
-//         );
-//         assert_eq!(
-//             update_max_range_from_shrink(&mr(300_000_000, 1_000_000_000), &hole.max_range),
-//             mr(2_000_000_002, 2_200_000_000)
-//         );
-//     }
-
-//     #[test]
-//     fn test_max_from_full() {
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(
-//             update_max_range_from_full(&mr(1_000_000_000, 1_200_000_000), &hole.max_range),
-//             mr(1_800_000_000, 2_200_000_000)
-//         );
-
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(
-//             update_max_range_from_full(&mr(900_000_000, 2_200_000_000), &hole.max_range),
-//             mr(1_800_000_000, 2_200_000_000)
-//         );
-
-//         let hole = HoleInfo::from_kg(2_000_000_000);
-//         assert_eq!(
-//             update_max_range_from_full(&mr(900_000_000, 1_000_000_000), &hole.max_range),
-//             mr(1_800_000_000, 2_000_000_000)
-//         );
-//     }
-// }
